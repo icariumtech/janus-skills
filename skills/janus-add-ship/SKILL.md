@@ -6,6 +6,8 @@ allowed-tools:
   - mcp__JanusGM__list_files
   - mcp__JanusGM__read_file
   - mcp__JanusGM__write_file
+  - mcp__JanusGM__edit_map_element
+  - mcp__JanusGM__find_map_element
 ---
 
 @$HOME/.claude/janus-skills/resources/schema-ships.md
@@ -77,8 +79,14 @@ go through the MCP server which triggers a live SSE broadcast to connected termi
 
 12. Call `write_file("ships/<ship-slug>/location.yaml", content)` to register the ship.
 
-13. Ask the user if they want an empty deckplan stub. If yes, build a minimal
-    `data/ships/<ship-slug>/deckplan.yaml` containing a single deck with no rooms:
+13. Ask the user if they want an empty deckplan stub. If yes, also ask two OPTIONAL follow-ups
+    (accept "no" or a blank answer; each has a default):
+    - **Starting view**: `projection` `top-down` or `iso`, and `rotation_offset` `0`, `90`, `180`
+      or `270` degrees (clockwise). Default top-down with offset 0.
+    - **Deck rotation**: only if the future SVG will be drawn sideways. An absolute clockwise angle
+      in degrees: `90`, `180` or `270`. Default none.
+
+    Build a minimal `data/ships/<ship-slug>/deckplan.yaml` containing a single deck with no rooms:
 
     ```yaml
         decks:
@@ -90,12 +98,89 @@ go through the MCP server which triggers a live SSE broadcast to connected termi
             rooms: []
     ```
 
+    The stub keeps its `id`, `name`, `level: 1`, `default: true`, `unit_size: 30` and `rooms: []`
+    lines exactly; `unit_size: 30` is always written explicitly. Add a `default_view` mapping at the
+    location root, next to `decks:`, ONLY when the starting-view answer differs from the default
+    (top-down, 0):
+
+    ```yaml
+        default_view: {projection: iso, rotation_offset: 90}
+        decks:
+          - id: main_deck
+            ...
+    ```
+
+    Add `rotation: <degrees>` to the single deck ONLY when the user gave one. Pitfall P3: deck
+    `rotation` is the absolute authored orientation of that deck, while
+    `default_view.rotation_offset` is the relative turn of the initial GM view (both clockwise
+    degrees); to re-orient a deck later, edit its `rotation`, not the offset.
+
     Call `write_file("ships/<ship-slug>/deckplan.yaml", stub_content)`. Do NOT write into
     any `map/` subdirectory — that is the legacy format and will not load in EncounterMapDisplay
     (see schema-encounters.md → "Skills should write new format only").
 
+13b. **Shafts: link ladders and elevators between decks (optional, needs two or more decks).**
+    The stub written in step 13 has one deck and no rooms, so no shaft can exist in it: skip this
+    step for the stub and tell the user why. Run it when the ship's deckplan has, or later gets,
+    two or more decks (for example after `/janus-import-deckplan` appends decks) and the user wants
+    ladders or elevators linked.
+
+    A **shaft** is an optional `shaft: <id>` on a ladder or elevator POI; the stacked isometric
+    view draws the stops that share an id as one column:
+    - Use a snake_case id such as `main_ladder`. POIs on different decks with the same id form one
+      shaft.
+    - Only the six icons `ladder`, `ladder top`, `ladder bottom`, `elevator`, `elevator to top`
+      and `elevator to bottom` count. One id must be one kind (no mixing ladders and elevators).
+    - Put the stops of one id at the same grid position on every deck the shaft serves, never more
+      than 1 cell apart, or the shaft is not drawn.
+    - A deck with no stop for the id is passed through: skip decks the column runs past.
+    - One stop alone draws nothing, so add at least two.
+
+    To add a stop, locate the room with `find_map_element` and add the POI with
+    `edit_map_element("ships/<ship-slug>/deckplan.yaml", <room id or name>, add_poi={icon, label, shaft, position})`
+    once per deck the shaft serves (a single-room server-side edit, no whole-file rewrite).
+    Worked example (two decks, one ladder, same id and same position on both):
+
+    ```yaml
+    decks:
+      - id: lower_deck
+        name: "Lower Deck"
+        level: 1
+        default: true
+        unit_size: 30
+        rooms:
+          - id: lower_hall
+            name: "LOWER HALL"
+            rects:
+              - { x: 0, y: 0, w: 10, h: 8 }
+            poi:
+              - icon: ladder
+                label: "Main Ladder"
+                shaft: main_ladder
+                position: { x: 5, y: 4 }
+      - id: main_deck
+        name: "Main Deck"
+        level: 2
+        unit_size: 30
+        rooms:
+          - id: upper_hall
+            name: "UPPER HALL"
+            rects:
+              - { x: 0, y: 0, w: 10, h: 8 }
+            poi:
+              - icon: ladder
+                label: "Main Ladder"
+                shaft: main_ladder
+                position: { x: 5, y: 4 }
+    ```
+
+    A mistaken shaft is reported in the server log and the deckplan editor warning strip, and is
+    simply not drawn.
+
 14. Confirm to the user:
     - Written paths: `ships/<ship-slug>/location.yaml` and (if the deckplan stub was created) `ships/<ship-slug>/deckplan.yaml`
+    - Any `default_view` or deck `rotation` written into the stub (or that the defaults were kept)
+    - Reminder: ladders and elevators need two or more decks (step 13b)
     - Pitfall P1 reminder: slug must match directory name exactly — lowercase, hyphens/underscores
     - Pitfall P5 reminder: `body_slug` must be a planet (direct system child), not a moon
     - SSE broadcast will trigger automatically; orbit map refreshes within seconds
