@@ -8,6 +8,8 @@ allowed-tools:
   - mcp__JanusGM__write_file
   - mcp__JanusGM__patch_yaml
   - mcp__JanusGM__read_field
+  - mcp__JanusGM__edit_map_element
+  - mcp__JanusGM__find_map_element
 ---
 
 @$HOME/.claude/janus-skills/resources/schema-ships.md
@@ -108,7 +110,13 @@ SSE broadcast.
    Call `write_file("campaign/ship/location.yaml", content)`.
 
 9. Ask the user if they want an empty **deckplan stub** at `campaign/ship/deckplan.yaml`. If yes,
-   write:
+   also ask two OPTIONAL follow-ups (accept "no" or a blank answer; each has a default):
+   - **Starting view**: `projection` `top-down` or `iso`, and `rotation_offset` `0`, `90`, `180` or
+     `270` degrees (clockwise). Default top-down with offset 0.
+   - **Deck rotation**: only if the future SVG will be drawn sideways. An absolute clockwise angle
+     in degrees: `90`, `180` or `270`. Default none.
+
+   Then write:
    ```yaml
    decks:
      - id: main_deck
@@ -118,11 +126,81 @@ SSE broadcast.
        unit_size: 30
        rooms: []
    ```
+   The stub keeps its `id`, `name`, `level: 1`, `default: true`, `unit_size: 30` and `rooms: []`
+   lines exactly; `unit_size: 30` is always written explicitly. Add a `default_view` mapping at the
+   location root, next to `decks:`, ONLY when the starting-view answer differs from the default
+   (top-down, 0), for example `default_view: {projection: iso, rotation_offset: 90}`. Add
+   `rotation: <degrees>` to the single deck ONLY when the user gave one. Pitfall P3: deck `rotation`
+   is the absolute authored orientation of that deck, while `default_view.rotation_offset` is the
+   relative turn of the initial GM view (both clockwise degrees); to re-orient a deck later, edit
+   its `rotation`, not the offset.
+
    The deckplan uses the same grid format as encounter maps (see `schema-encounters.md`). A real
    deckplan can be added later via the SVG conversion tool or manually.
 
+9b. **Shafts: link ladders and elevators between decks (optional, needs two or more decks).**
+   The stub written in step 9 has one deck and no rooms, so no shaft can exist in it: skip this
+   step for the stub and tell the user why. Run it when the ship's deckplan has, or later gets,
+   two or more decks (for example after `/janus-import-deckplan` appends decks) and the user wants
+   ladders or elevators linked.
+
+   A **shaft** is an optional `shaft: <id>` on a ladder or elevator POI; the stacked isometric view
+   draws the stops that share an id as one column:
+   - Use a snake_case id such as `main_elevator`. POIs on different decks with the same id form
+     one shaft.
+   - Only the six icons `ladder`, `ladder top`, `ladder bottom`, `elevator`, `elevator to top`
+     and `elevator to bottom` count, and one id must be one kind (no mixing ladders and
+     elevators). The top and bottom variants do not restrict direction.
+   - Put the stops of one id at the same grid position on every deck the shaft serves, never more
+     than 1 cell apart, or the shaft is not drawn.
+   - A deck with no stop for the id is passed through: skip decks the column runs past.
+   - One stop alone draws nothing, so add at least two.
+
+   To add a stop, locate the room with `find_map_element` and add the POI with
+   `edit_map_element("campaign/ship/deckplan.yaml", <room id or name>, add_poi={icon, label, shaft, position})`
+   once per deck the shaft serves (a single-room server-side edit, no whole-file rewrite).
+   Worked example (two decks, one elevator, same id and same position on both):
+
+   ```yaml
+   decks:
+     - id: engineering_deck
+       name: "Engineering Deck"
+       level: 1
+       default: true
+       unit_size: 30
+       rooms:
+         - id: engineering
+           name: "ENGINEERING"
+           rects:
+             - { x: 0, y: 0, w: 10, h: 8 }
+           poi:
+             - icon: elevator to top
+               label: "Main Elevator"
+               shaft: main_elevator
+               position: { x: 5, y: 4 }
+     - id: main_deck
+       name: "Main Deck"
+       level: 2
+       unit_size: 30
+       rooms:
+         - id: crew_hall
+           name: "CREW HALL"
+           rects:
+             - { x: 0, y: 0, w: 10, h: 8 }
+           poi:
+             - icon: elevator to bottom
+               label: "Main Elevator"
+               shaft: main_elevator
+               position: { x: 5, y: 4 }
+   ```
+
+   A mistaken shaft is reported in the server log and the deckplan editor warning strip, and is
+   simply not drawn.
+
 10. Confirm to the user:
     - Files written: `campaign/ship/ship.yaml`, `campaign/ship/location.yaml`, and (if created) `campaign/ship/deckplan.yaml`
+    - Any `default_view` or deck `rotation` written into the stub (or that the defaults were kept)
+    - Reminder: ladders and elevators need two or more decks (step 9b)
     - Ship slug must match across all three files
     - SSE broadcast fires automatically on each write; the terminal will reflect changes within seconds
     - To update a single system later, use `patch_yaml("campaign/ship/ship.yaml", {"systems": {"<key>": {"status": "OFFLINE"}}})` directly — no need to rerun this skill for minor edits
