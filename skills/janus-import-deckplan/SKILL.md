@@ -7,6 +7,8 @@ allowed-tools:
   - mcp__JanusGM__read_file
   - mcp__JanusGM__write_file
   - mcp__JanusGM__list_files
+  - mcp__JanusGM__edit_map_element
+  - mcp__JanusGM__find_map_element
 ---
 
 @$HOME/.claude/janus-skills/resources/schema-encounters.md
@@ -79,6 +81,19 @@ For **single-deck SVGs only**, also ask:
 6. **Deck level** — integer sort key; 1 = lowest deck. If appending to an existing deckplan,
    suggest the next unused level (existing max + 1). Skip for multi-deck SVGs (levels are
    assigned automatically by document order, starting after any existing decks).
+
+Then ask two OPTIONAL questions. Each has a default, so accept "no" or a blank answer and move on:
+
+7. **Starting view** (optional, default top-down with rotation offset 0) — how the GM view first
+   opens: `projection` is `top-down` or `iso`, and `rotation_offset` is `0`, `90`, `180` or `270`
+   degrees (clockwise). Only a non-default answer is written (Step 8).
+
+8. **Deck rotation** (optional, default none) — ask only if the SVG is drawn sideways. A deck
+   `rotation` is an absolute clockwise angle in degrees: `90`, `180` or `270` (`0` means none).
+
+Pitfall P3: deck `rotation` is the absolute authored orientation of that deck, while
+`default_view.rotation_offset` is the relative turn of the initial GM view. Both are clockwise
+degrees. To re-orient a deck later, edit its `rotation`, not the offset.
 
 ## Step 2 — Validate the location
 
@@ -161,6 +176,7 @@ For each deck (in manifest order for multi-deck; the single deck otherwise), con
   level: <level>
   default: <true for first/only deck, false otherwise>
   unit_size: <unit_size>
+  rotation: <degrees>        # optional: write ONLY when the user gave a deck rotation
   rooms:
     <rooms from step 7>
   doors:
@@ -183,9 +199,26 @@ decks:
       ...
 ```
 
+Keep writing `unit_size` explicitly (30 by default); never omit it.
+
+If the user asked for a starting view that differs from the default (top-down, offset 0), add a
+`default_view` mapping at the location root, next to `decks:`:
+```yaml
+default_view: {projection: iso, rotation_offset: 90}
+decks:
+  ...
+```
+Write `default_view` ONLY when the answer differs from the default. If the user kept the default,
+write nothing. A single key may be omitted when only the other differs.
+
 **Append mode**: parse the existing `deckplan.yaml`, add the new deck entry (or entries)
 to the `decks:` list in ascending `level` order, and reconstruct the full file.
-Preserve all existing deck entries exactly — only append, never modify existing decks.
+Existing decks are preserved exactly. Copy every existing deck verbatim into the rebuilt file,
+including each room-level `poi:` list, each deck-level `poi:` list (and any `shaft:` ids inside
+them), `rotation`, `hull`, `details`, doors and every other field, and copy any existing root
+`default_view` unchanged. Never modify, reorder the contents of, or drop anything from an
+existing deck; only add the new deck entries. Do not add `default_view` over an existing one
+unless the user explicitly asks to change it.
 
 ## Step 9 — Write deckplan.yaml
 
@@ -194,11 +227,75 @@ Call `write_file("<location-path>/deckplan.yaml", <full yaml content>)`.
 Use the canonical format from schema-encounters.md. Do not write to `map/` — that is the
 legacy format and is never written by skills.
 
+## Step 9b — Link ladders and elevators between decks (optional)
+
+Run this step only when the written location now has two or more decks and the user wants
+ladders or elevators linked. Otherwise skip it.
+
+A **shaft** links a ladder or elevator across decks so the stacked isometric view draws it as one
+column. The field is an optional `shaft: <id>` on a ladder or elevator POI:
+
+- POIs on different decks with the same `shaft` id form one shaft. Use a snake_case id such as
+  `main_ladder`.
+- Only the six icons `ladder`, `ladder top`, `ladder bottom`, `elevator`, `elevator to top` and
+  `elevator to bottom` count. One id must be one kind: do not mix ladders and elevators.
+- Put the stops of one id at the same grid position on every deck the shaft stops at, never more
+  than 1 cell apart, or the shaft is not drawn.
+- A deck with no stop for the id is simply passed through: skip it when the column runs past it.
+- One stop alone draws nothing, so add at least two.
+
+For each shaft, ask the user for its kind (ladder or elevator), its id, the room that holds it on
+each deck it serves, and the grid position. Then add the stop to each deck with a single-room,
+server-side edit (no whole-file rewrite):
+
+`edit_map_element("<location-path>/deckplan.yaml", <room id or name>, add_poi={icon, label, shaft, position})`
+
+Use `find_map_element` first when the room name may be ambiguous. Worked example (two decks, one
+ladder, the same id and the same position on both):
+
+```yaml
+decks:
+  - id: lower_deck
+    name: "Lower Deck"
+    level: 1
+    default: true
+    unit_size: 30
+    rooms:
+      - id: lower_hall
+        name: "LOWER HALL"
+        rects:
+          - { x: 0, y: 0, w: 10, h: 8 }
+        poi:
+          - icon: ladder
+            label: "Main Ladder"
+            shaft: main_ladder
+            position: { x: 5, y: 4 }
+  - id: main_deck
+    name: "Main Deck"
+    level: 2
+    unit_size: 30
+    rooms:
+      - id: upper_hall
+        name: "UPPER HALL"
+        rects:
+          - { x: 0, y: 0, w: 10, h: 8 }
+        poi:
+          - icon: ladder
+            label: "Main Ladder"
+            shaft: main_ladder
+            position: { x: 5, y: 4 }
+```
+
+A mistaken shaft is reported in the server log and in the deckplan editor warning strip, and is
+simply not drawn.
+
 ## Step 10 — Confirm
 
 Report to the user:
 - Written path: `<location-path>/deckplan.yaml`
 - For each deck added: `<deck_id>` — `<Deck Name>` (level <N>), room count, corridor count
 - Whether doors were auto-detected
+- Any `default_view` or deck `rotation` written (or that the defaults were kept)
+- The number of shafts linked in Step 9b, if any
 - The original SVG, saved at `campaign/images/sources/<filename>` (alongside portrait sources), is kept for future re-conversion
 </process>
