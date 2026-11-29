@@ -156,6 +156,60 @@ SSE broadcast.
    - A deck with no stop for the id is passed through: skip decks the column runs past.
    - One stop alone draws nothing, so add at least two.
 
+   **Bigger shafts (optional).** A shaft is 1 by 1 grid cell by default. For a bigger one, for
+   example a vehicle elevator, add a root `shafts:` mapping next to `decks:` with one entry per
+   shaft id, `size: {w, h}`:
+   - `w` runs along the deck's grid x and `h` along grid y, each above 0 and up to 20.
+   - Every stop of the id shares that size, and each stop's `position` is the centre of the
+     footprint.
+   - The stops must still be within 1 cell of each other, and the id must match the stops'
+     `shaft` id exactly (case-sensitive).
+   - An unusable size is drawn 1 by 1 and an entry with no matching stop is ignored; both are
+     reported in the server log and the deckplan editor warning strip.
+   - `edit_map_element` edits one room only, so the root block is added or changed by reading the
+     whole `deckplan.yaml` with `read_file` and writing the whole content back with `write_file`,
+     copying every other line verbatim.
+   - Any whole-file rewrite of an existing `deckplan.yaml` by this skill copies every existing
+     line, the root `shafts:` block and `default_view` included; the stub of step 9 never carries a `shafts:` block.
+
+   Worked example (a 3 by 2 cargo lift, the same id and the same centre position on both decks):
+
+   ```yaml
+   shafts:
+     cargo_lift:
+       size: { w: 3, h: 2 }
+   decks:
+     - id: cargo_deck
+       name: "Cargo Deck"
+       level: 1
+       default: true
+       unit_size: 30
+       rooms:
+         - id: cargo_bay
+           name: "CARGO BAY"
+           rects:
+             - { x: 0, y: 0, w: 20, h: 16 }
+           poi:
+             - icon: elevator to top
+               label: "Cargo Lift"
+               shaft: cargo_lift
+               position: { x: 15, y: 8 }
+     - id: main_deck
+       name: "Main Deck"
+       level: 2
+       unit_size: 30
+       rooms:
+         - id: hangar
+           name: "HANGAR"
+           rects:
+             - { x: 0, y: 0, w: 20, h: 16 }
+           poi:
+             - icon: elevator to bottom
+               label: "Cargo Lift"
+               shaft: cargo_lift
+               position: { x: 15, y: 8 }
+   ```
+
    To add a stop, locate the room with `find_map_element` and add the POI with
    `edit_map_element("campaign/ship/deckplan.yaml", <room id or name>, add_poi={icon, label, shaft, position})`
    once per deck the shaft serves (a single-room server-side edit, no whole-file rewrite).
@@ -200,7 +254,7 @@ SSE broadcast.
 10. Confirm to the user:
     - Files written: `campaign/ship/ship.yaml`, `campaign/ship/location.yaml`, and (if created) `campaign/ship/deckplan.yaml`
     - Any `default_view` or deck `rotation` written into the stub (or that the defaults were kept)
-    - Reminder: ladders and elevators need two or more decks (step 9b)
+    - Reminder: ladders and elevators need two or more decks (step 9b); bigger shafts use the root `shafts:` block
     - Ship slug must match across all three files
     - SSE broadcast fires automatically on each write; the terminal will reflect changes within seconds
     - To update a single system later, use `patch_yaml("campaign/ship/ship.yaml", {"systems": {"<key>": {"status": "OFFLINE"}}})` directly — no need to rerun this skill for minor edits
