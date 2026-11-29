@@ -136,6 +136,60 @@ go through the MCP server which triggers a live SSE broadcast to connected termi
     - A deck with no stop for the id is passed through: skip decks the column runs past.
     - One stop alone draws nothing, so add at least two.
 
+    **Bigger shafts (optional).** A shaft is 1 by 1 grid cell by default. For a bigger one, for
+    example a vehicle elevator, add a root `shafts:` mapping next to `decks:` with one entry per
+    shaft id, `size: {w, h}`:
+    - `w` runs along the deck's grid x and `h` along grid y, each above 0 and up to 20.
+    - Every stop of the id shares that size, and each stop's `position` is the centre of the
+      footprint.
+    - The stops must still be within 1 cell of each other, and the id must match the stops'
+      `shaft` id exactly (case-sensitive).
+    - An unusable size is drawn 1 by 1 and an entry with no matching stop is ignored; both are
+      reported in the server log and the deckplan editor warning strip.
+    - `edit_map_element` edits one room only, so the root block is added or changed by reading the
+      whole `deckplan.yaml` with `read_file` and writing the whole content back with `write_file`,
+      copying every other line verbatim.
+    - Any whole-file rewrite of an existing `deckplan.yaml` by this skill copies every existing
+      line, the root `shafts:` block and `default_view` included; the stub written in step 13 never carries a `shafts:` block.
+
+    Worked example (a 4 by 3 vehicle lift, the same id and the same centre position on both decks):
+
+    ```yaml
+    shafts:
+      vehicle_lift:
+        size: { w: 4, h: 3 }
+    decks:
+      - id: vehicle_deck
+        name: "Vehicle Deck"
+        level: 1
+        default: true
+        unit_size: 30
+        rooms:
+          - id: vehicle_bay
+            name: "VEHICLE BAY"
+            rects:
+              - { x: 0, y: 0, w: 20, h: 16 }
+            poi:
+              - icon: elevator
+                label: "Vehicle Lift"
+                shaft: vehicle_lift
+                position: { x: 15, y: 8 }
+      - id: main_deck
+        name: "Main Deck"
+        level: 2
+        unit_size: 30
+        rooms:
+          - id: hangar
+            name: "HANGAR"
+            rects:
+              - { x: 0, y: 0, w: 20, h: 16 }
+            poi:
+              - icon: elevator
+                label: "Vehicle Lift"
+                shaft: vehicle_lift
+                position: { x: 15, y: 8 }
+    ```
+
     To add a stop, locate the room with `find_map_element` and add the POI with
     `edit_map_element("ships/<ship-slug>/deckplan.yaml", <room id or name>, add_poi={icon, label, shaft, position})`
     once per deck the shaft serves (a single-room server-side edit, no whole-file rewrite).
@@ -180,7 +234,7 @@ go through the MCP server which triggers a live SSE broadcast to connected termi
 14. Confirm to the user:
     - Written paths: `ships/<ship-slug>/location.yaml` and (if the deckplan stub was created) `ships/<ship-slug>/deckplan.yaml`
     - Any `default_view` or deck `rotation` written into the stub (or that the defaults were kept)
-    - Reminder: ladders and elevators need two or more decks (step 13b)
+    - Reminder: ladders and elevators need two or more decks (step 13b); bigger shafts use the root `shafts:` block
     - Pitfall P1 reminder: slug must match directory name exactly — lowercase, hyphens/underscores
     - Pitfall P5 reminder: `body_slug` must be a planet (direct system child), not a moon
     - SSE broadcast will trigger automatically; orbit map refreshes within seconds
