@@ -211,14 +211,18 @@ decks:
 Write `default_view` ONLY when the answer differs from the default. If the user kept the default,
 write nothing. A single key may be omitted when only the other differs.
 
+In create mode a root `shafts:` block is written only when the user asks for a bigger shaft
+(Step 9b); otherwise write none.
+
 **Append mode**: parse the existing `deckplan.yaml`, add the new deck entry (or entries)
 to the `decks:` list in ascending `level` order, and reconstruct the full file.
 Existing decks are preserved exactly. Copy every existing deck verbatim into the rebuilt file,
 including each room-level `poi:` list, each deck-level `poi:` list (and any `shaft:` ids inside
 them), `rotation`, `hull`, `details`, doors and every other field, and copy any existing root
-`default_view` unchanged. Never modify, reorder the contents of, or drop anything from an
-existing deck; only add the new deck entries. Do not add `default_view` over an existing one
-unless the user explicitly asks to change it.
+`default_view` unchanged, and copy any existing root `shafts:` block unchanged too (never modify,
+reorder or drop an entry; a rebuild that loses it shrinks every sized shaft back to 1 by 1). Never
+modify, reorder the contents of, or drop anything from an existing deck; only add the new deck
+entries. Do not add `default_view` over an existing one unless the user explicitly asks to change it.
 
 ## Step 9 — Write deckplan.yaml
 
@@ -243,6 +247,58 @@ column. The field is an optional `shaft: <id>` on a ladder or elevator POI:
   than 1 cell apart, or the shaft is not drawn.
 - A deck with no stop for the id is simply passed through: skip it when the column runs past it.
 - One stop alone draws nothing, so add at least two.
+
+**Bigger shafts (optional).** A shaft is 1 by 1 grid cell by default. For a bigger one, for example
+a vehicle elevator, add a root `shafts:` mapping next to `decks:` with one entry per shaft id,
+`size: {w, h}`:
+
+- `w` runs along the deck's grid x and `h` along grid y, each above 0 and up to 20.
+- Every stop of the id shares that size, and each stop's `position` is the centre of the footprint.
+- The stops must still be within 1 cell of each other, and the id must match the stops' `shaft` id
+  exactly (case-sensitive).
+- An unusable size is drawn 1 by 1 and an entry with no matching stop is ignored; both are reported
+  in the server log and the deckplan editor warning strip.
+- `edit_map_element` edits one room only, so the root block is added or changed by reading the whole
+  `deckplan.yaml` with `read_file` and writing the whole content back with `write_file`, copying
+  every other line verbatim (the root `shafts:` block and `default_view` included).
+
+Worked example (a 3 by 2 cargo lift, the same id and the same centre position on both decks):
+
+```yaml
+shafts:
+  cargo_lift:
+    size: { w: 3, h: 2 }
+decks:
+  - id: cargo_deck
+    name: "Cargo Deck"
+    level: 1
+    default: true
+    unit_size: 30
+    rooms:
+      - id: cargo_bay
+        name: "CARGO BAY"
+        rects:
+          - { x: 0, y: 0, w: 20, h: 16 }
+        poi:
+          - icon: elevator
+            label: "Cargo Lift"
+            shaft: cargo_lift
+            position: { x: 15, y: 8 }
+  - id: main_deck
+    name: "Main Deck"
+    level: 2
+    unit_size: 30
+    rooms:
+      - id: hangar
+        name: "HANGAR"
+        rects:
+          - { x: 0, y: 0, w: 20, h: 16 }
+        poi:
+          - icon: elevator
+            label: "Cargo Lift"
+            shaft: cargo_lift
+            position: { x: 15, y: 8 }
+```
 
 For each shaft, ask the user for its kind (ladder or elevator), its id, the room that holds it on
 each deck it serves, and the grid position. Then add the stop to each deck with a single-room,
@@ -297,5 +353,6 @@ Report to the user:
 - Whether doors were auto-detected
 - Any `default_view` or deck `rotation` written (or that the defaults were kept)
 - The number of shafts linked in Step 9b, if any
+- The number of shafts given a bigger size in Step 9b, if any
 - The original SVG, saved at `campaign/images/sources/<filename>` (alongside portrait sources), is kept for future re-conversion
 </process>
