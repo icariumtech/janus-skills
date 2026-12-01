@@ -59,6 +59,7 @@ candidates so you can ask the GM which one.
 | Field | Type | Required | Note |
 |---|---|---|---|
 | `hull` | mapping | no | Shared/manifest hull outline — see **Hull fields** below |
+| `shafts` | mapping | no | Sizes of shafts larger than 1 by 1, shaft id to `{size: {w, h}}` - see **Shaft sizes** under Shafts |
 | `decks` | list | yes | List of deck entries |
 | `default_view` | mapping | no | Location-level initial map view applied when the GM loads this location - see the `default_view` table below |
 
@@ -210,6 +211,7 @@ POIs are entries in a room's `poi:` list. The backend auto-generates `id`, `room
 | `type` | enum | no | Controls icon color; default `item` (see types below) |
 | `position` | mapping | no | `{x, y}` grid coords; omit to center on room |
 | `description` | string | no | Extra detail shown in hover popover |
+| `shaft` | string | no | Id linking ladder and elevator POIs on different decks of one location into one shaft column in the iso stacked view; counted only on the six ladder and elevator icons (rules in the Shafts section) |
 
 **POI type values and colors:**
 
@@ -220,6 +222,26 @@ POIs are entries in a room's `poi:` list. The backend auto-generates `id`, `room
 | `hazard` | red | Dangers, environmental threats |
 | `npc` | teal | NPC markers |
 | `player` | teal | Player markers |
+
+**Server-built stacked-view fields (read-only, never authored)**
+
+| Field | Where | Shape |
+|---|---|---|
+| `adjacent_decks[].poi` | player encounter payload, under `location_data.map` | list of `{shaft, icon, position: {x, y}}`, one entry per ladder or elevator POI that carries `shaft`; never label, description, status or room. A stop in a hidden room is sent only when its shaft has at least one stop in a revealed room (then the whole shaft is sent, validity judged over all its stops), and then carries only the same three keys (`shaft`, `icon`, `position`); a shaft with no revealed stop sends nothing; stops in colliding room ids are dropped |
+| `shaft_continuations` | player encounter payload, under `location_data.map` next to `adjacent_decks` | list of `{shaft, direction}` with direction `up` or `down`, sorted by shaft then direction, present only when non-empty: the shaft has a stop beyond the plus or minus 2 deck window and two inside it. Computed over the same player view as `adjacent_decks[].poi`: a shaft with at least one revealed stop counts with all its stops (hidden ones included), a shaft with none never appears. It never says where or on which deck |
+| `hidden_shaft_stops` | player encounter payload, under `location_data.map` next to `adjacent_decks` | list of `{shaft, icon, position: {x, y}}`, sorted by shaft id, present only when non-empty: the active deck's stops that sit in hidden rooms, of shafts that are drawn for players (so each has a revealed stop elsewhere). Geometry only, never a POI icon or popup, and never inside `current_deck.poi` or a room-level `poi` list; hidden stops in colliding room ids are not sent |
+| `shaft_sizes` | player encounter payload, under `location_data.map` next to `adjacent_decks` | `{shaft id: {w, h}}` in grid cells, present only when non-empty: the shafts shown to the player (drawable in the player view) that have a stop on the active deck or a sent neighbour deck and an authored usable size other than 1 by 1. Exactly the keys `w` and `h`; never in `ship_deck_*` |
+| `shaft_sizes` | GM listing `GET /api/encounter-map/<location_slug>/all-decks/`, top level | `{shaft id: {w, h}}` in grid cells for every drawable shaft with an authored usable size other than 1 by 1; always present, `{}` when none. Fog-free like the rest of the listing; invalid shafts, entries with no stops and unusable sizes are left out |
+| `decks[].poi` | GM listing `GET /api/encounter-map/<location_slug>/all-decks/`, one list per deck | list of `{shaft, icon, position: {x, y}, room?}` holding every drawable stop, including stops in hidden rooms; stops in room ids shared across decks and stops of invalid shafts are left out. `room` is present only on this listing and never on the player payload |
+
+**P7 - a size is read only when it is usable.** An unusable size (missing `w` or `h`, zero, negative, not a finite number, a boolean, a string, over 20) draws the shaft 1 by 1 and is reported. A `shafts:` entry whose id matches no ladder or elevator stop is ignored and reported (check the case and spelling of the id). The cap is 20 cells per side. The size belongs to the shaft, not to a stop, so give it once under `shafts:`, never on a POI.
+
+**P6 - a shaft is drawn only when it is valid, so check the ids and positions.** Usual causes of a
+missing column: an id typo or a case difference between decks; a stop more than 1 cell away from
+the others; a ladder icon on one deck and an elevator icon on the other; a `shaft` on a non-ladder
+and non-elevator icon; two stops of one id on the same deck; a top-level POI with no `position`
+(a room-level POI with no `position` is not an error, it takes the room centre). The loader logs
+each problem once per file version and the repo test fails on it. A hidden stop of a shaft that is visible elsewhere is part of that shaft, so a mistake there stops the shaft drawing for players too.
 
 **P4 - room ids must be unique across ALL decks of a location.** Reveal state is one flat map of
 room id to visible, shared by every deck and by the stacked ghost decks. If two decks both define
@@ -256,6 +278,83 @@ to fail with `-32602`. Use hyphens (`-`) and straight quotes instead. Markdown b
 `toilet`, `toilets 2`, `vac suit`, `vault`, `ventillation`, `weapon system`, `workshop`, `empty`, `0`
 
 > Note: `ventillation` has double-L — matches the source SVG filename exactly.
+
+---
+
+## Shafts
+
+A ladder or elevator POI may carry `shaft: <id>`. POIs on different decks of one location that
+share the id form one shaft, drawn as a column through the iso stacked deck view (D-01).
+
+| Icon | Kind |
+|---|---|
+| `ladder`, `ladder top`, `ladder bottom` | ladder |
+| `elevator`, `elevator to top`, `elevator to bottom` | elevator |
+
+The icon alone sets the kind (D-02); `top` and `bottom` variants do not restrict direction. A
+`shaft` on any other icon is ignored and flagged; a shaft mixing a ladder and an elevator icon is
+flagged and not drawn.
+
+- **Alignment (D-03):** all stops must lie within 1 grid cell of each other, otherwise the shaft is not drawn.
+- **Pass-through (D-04):** stops are ordered by deck `level`; a deck with no stop is skipped by an unbroken column. A single stop draws nothing and is flagged.
+- **Reporting:** the Django log (once per file version), the deckplan editor warning strip and the repo test share one rule set. Issue codes: `misaligned`, `icon-not-ladder-or-elevator`, `mixed-kinds`, `single-stop`, `duplicate-stop-on-deck`, `invalid-shaft-id`, `unresolved-position`, `invalid-shaft-size` (a `shafts:` entry with an unusable size, or an unusable block, key or entry) and `shaft-entry-without-stops` (a `shafts:` entry whose id has no ladder or elevator stop). Nine codes in this order; the two size codes carry no deck list.
+- **Players (D-13):** the player view matches the GM view (user-approved 2026-11-24): when at least one stop of a shaft is in a revealed room, the whole shaft is sent, every stop included, and the hidden-room ends travel as geometry only, `{shaft, icon, position}`; whether the shaft draws is judged over all its stops, so a bad hidden stop stops it drawing for players too. A shaft with no revealed stop sends nothing and its hidden stops change no byte. Stops in colliding room ids are dropped (on a ghost deck always, on the active deck when hidden). `adjacent_decks[].poi` carries the hidden ends of neighbouring decks, `shaft_continuations` is computed over the same view, and the active deck's hidden ends travel only in `hidden_shaft_stops` (wire for the active deck, 2026-11-28). `current_deck` and the `ship_deck_*` fields never carry a shaft POI of a hidden room (the `current_deck` withholding is not relaxed). The `ship_deck_*` fields are filtered with the room visibility map only while that map belongs to the campaign ship or its owner is unknown; during an encounter at another location they are not filtered. The owner is the location whose deckplan last replaced the map (a location with no deckplan changes neither the map nor the owner); a room-visibility POST replaces the map without naming a location, so it clears the owner, which is then unknown (fail closed) and the ship-deck fields follow the posted map until the next location switch names an owner. A hidden ship room's shaft POIs are absent from the BRIDGE ship data during an encounter on the ship (user-approved amendment, 2026-11-22). The GM sees every stop. Server-built keys: see the read-only stacked-view table above.
+- **Where drawn:** iso stacked view only, on the GM tactical map and the player encounter terminal; never in top-down and never on the `ship_deck` bridge maps.
+
+### Shaft sizes (the shafts: block)
+
+A shaft is 1 by 1 grid cell unless the optional top-level `shafts:` block gives it a size (D-23), for example a vehicle elevator. The size is authored once per shaft, so every stop of the id shares it.
+
+| Field | Type | Note |
+|---|---|---|
+| `shafts.<id>.size.w` | number | Cells along grid x of each deck's own grid, so deck rotation applies as it does to rooms. Greater than 0, at most 20 |
+| `shafts.<id>.size.h` | number | Cells along grid y, same rules. Rectangles are allowed |
+
+- The block is optional. No entry, or an unusable size (missing `w` or `h`, zero, negative, not a finite number, a boolean, a string, over 20), draws the shaft 1 by 1; it never stops the shaft or the deckplan loading.
+- The id must equal the stops' `shaft` id exactly (case-sensitive). Extra keys in an entry or its `size` are ignored.
+- An unusable size or an entry whose id has no ladder or elevator stop is reported in the Django log (once per file version), the deckplan editor warning strip and the repo test; the entry is ignored and the shaft draws 1 by 1.
+- Each stop's `position` is the centre of the footprint. Stops, reach, pass-through and the 1-cell alignment of centres (D-03) are unchanged.
+
+```yaml
+shafts:
+  cargo_lift:
+    size: {w: 3, h: 2}
+decks:
+  - id: lower_deck
+    level: 1
+    unit_size: 30
+    rooms:
+      - id: lower_hall
+        polygon: [[0, 0], [30, 0], [30, 20], [0, 20]]
+        poi:
+          - {icon: elevator, label: "Cargo lift", shaft: cargo_lift, position: {x: 15, y: 8}}
+  - id: main_deck
+    level: 2
+    unit_size: 30
+    rooms:
+      - id: upper_hall
+        polygon: [[0, 0], [30, 0], [30, 20], [0, 20]]
+        poi:
+          - {icon: elevator, label: "Cargo lift", shaft: cargo_lift, position: {x: 15, y: 8}}
+```
+
+```yaml
+decks:
+  - id: lower_deck
+    level: 1
+    rooms:
+      - id: lower_hall
+        polygon: [[0, 0], [10, 0], [10, 10], [0, 10]]
+        poi:
+          - {icon: ladder, label: "Ladder", shaft: main_ladder, position: {x: 5, y: 5}}
+  - id: main_deck
+    level: 2
+    rooms:
+      - id: upper_hall
+        polygon: [[0, 0], [10, 0], [10, 10], [0, 10]]
+        poi:
+          - {icon: ladder, label: "Ladder", shaft: main_ladder, position: {x: 5, y: 5}}
+```
 
 ---
 
