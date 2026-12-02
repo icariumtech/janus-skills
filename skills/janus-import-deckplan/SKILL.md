@@ -166,6 +166,12 @@ containing all decks regardless of single- or multi-deck mode. Extract the full 
 list from it. Deck ids and names for multi-deck SVGs come from the SVG layer labels and
 are already in the file; no additional input is needed from the user.
 
+Doors, both detected and from the Doors layer, are written by the converter as fixed position
+doors: each has an explicit `id` of the form `room_door_N` and a `position` of `{x, y, angle}`.
+Copy them verbatim. Never write relational placement. Never drop, rename or duplicate a door id:
+ids are unique across all decks of the deckplan, and door status in the live encounter is keyed
+by id. A door added by hand needs a unique id and a fixed position.
+
 ## Step 8 — Build the deckplan.yaml
 
 For each deck (in manifest order for multi-deck; the single deck otherwise), construct an entry:
@@ -218,7 +224,7 @@ In create mode a root `shafts:` block is written only when the user asks for a b
 to the `decks:` list in ascending `level` order, and reconstruct the full file.
 Existing decks are preserved exactly. Copy every existing deck verbatim into the rebuilt file,
 including each room-level `poi:` list, each deck-level `poi:` list (and any `shaft:` ids inside
-them), `rotation`, `hull`, `details`, doors and every other field, and copy any existing root
+them), `rotation`, `hull`, `details`, doors (each door's `id` and fixed position verbatim) and every other field, and copy any existing root
 `default_view` unchanged, and copy any existing root `shafts:` block unchanged too (never modify,
 reorder or drop an entry; a rebuild that loses it shrinks every sized shaft back to 1 by 1). Never
 modify, reorder the contents of, or drop anything from an existing deck; only add the new deck

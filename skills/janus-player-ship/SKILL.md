@@ -171,6 +171,8 @@ SSE broadcast.
      copying every other line verbatim.
    - Any whole-file rewrite of an existing `deckplan.yaml` by this skill copies every existing
      line, the root `shafts:` block and `default_view` included; the stub of step 9 never carries a `shafts:` block.
+   - Doors are fixed position only: every door keeps its explicit `id` and its `position` verbatim in a
+     whole-file rewrite, and no door is ever written with relational placement.
 
    Worked example (a 3 by 2 cargo lift, the same id and the same centre position on both decks):
 

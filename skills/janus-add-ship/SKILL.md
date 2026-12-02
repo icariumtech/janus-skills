@@ -151,6 +151,8 @@ go through the MCP server which triggers a live SSE broadcast to connected termi
       copying every other line verbatim.
     - Any whole-file rewrite of an existing `deckplan.yaml` by this skill copies every existing
       line, the root `shafts:` block and `default_view` included; the stub written in step 13 never carries a `shafts:` block.
+    - Doors are fixed position only: every door keeps its explicit `id` and its `position` verbatim in a
+      whole-file rewrite, and no door is ever written with relational placement.
 
     Worked example (a 4 by 3 vehicle lift, the same id and the same centre position on both decks):
 
